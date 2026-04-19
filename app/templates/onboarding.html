@@ -1,0 +1,345 @@
+{% extends "base.html" %}
+{% block title %}PlayPal — Setup{% endblock %}
+
+{% block body %}
+<div class="onboarding-page">
+  <div class="onboarding-container">
+    <div class="onboarding-header">
+      <span class="logo-text logo-small">PlayPal</span>
+      <div class="progress-bar">
+        <div class="progress-step active" id="step-dot-1">1</div>
+        <div class="progress-line"></div>
+        <div class="progress-step" id="step-dot-2">2</div>
+        <div class="progress-line"></div>
+        <div class="progress-step" id="step-dot-3">3</div>
+      </div>
+    </div>
+
+    <!-- Step 1: Add Friends -->
+    <div class="step" id="step-1">
+      <h2>Who do you want to hang out with?</h2>
+      <p class="step-sub">Add your friends' names. Email is optional.</p>
+
+      <div id="friends-list">
+        <div class="friend-row">
+          <input type="text" placeholder="Name" class="friend-name input" />
+          <input type="text" placeholder="Email (optional)" class="friend-email input" />
+          <button class="btn-remove-friend" onclick="removeFriendRow(this)" title="Remove">&#x2715;</button>
+        </div>
+      </div>
+
+      <button class="btn-add-row" onclick="addFriendRow()">+ Add another friend</button>
+
+      <div class="step-actions">
+        <button class="btn-primary" onclick="submitFriends()">Next: Your Schedule</button>
+      </div>
+      <div id="step1-error" class="alert alert-error hidden"></div>
+    </div>
+
+    <!-- Step 2: Owner Schedule -->
+    <div class="step hidden" id="step-2">
+      <h2>When are you usually busy, <span id="owner-name-display">{{ display_name }}</span>?</h2>
+      <p class="step-sub">Click and drag the time blocks you're <strong>busy</strong>. Red = busy.</p>
+
+      <div class="schedule-grid-wrap">
+        <div class="schedule-grid" id="owner-grid" data-person="owner"></div>
+      </div>
+
+      <div class="step-actions">
+        <button class="btn-secondary" onclick="goToStep(1)">Back</button>
+        <button class="btn-primary" onclick="submitOwnerSchedule()">Next: Friends' Schedules</button>
+      </div>
+      <div id="step2-error" class="alert alert-error hidden"></div>
+    </div>
+
+    <!-- Step 3: Friends' Schedules -->
+    <div class="step hidden" id="step-3">
+      <div class="friend-tabs" id="friend-tabs"></div>
+      <div id="friend-schedule-content"></div>
+
+      <div class="step-actions">
+        <button class="btn-secondary" onclick="goToStep(2)">Back</button>
+        <button class="btn-primary" id="finish-btn" onclick="finishOnboarding()">Let's Plan!</button>
+      </div>
+      <div id="step3-error" class="alert alert-error hidden"></div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// State
+let savedFriends = [];
+let currentFriendTabIndex = 0;
+
+// ── Step 1: Friends ──────────────────────────────────────────
+function addFriendRow() {
+  const list = document.getElementById('friends-list');
+  const row = document.createElement('div');
+  row.className = 'friend-row';
+  row.innerHTML = `
+    <input type="text" placeholder="Name" class="friend-name input" />
+    <input type="text" placeholder="Email (optional)" class="friend-email input" />
+    <button class="btn-remove-friend" onclick="removeFriendRow(this)" title="Remove">&#x2715;</button>
+  `;
+  list.appendChild(row);
+}
+
+function removeFriendRow(btn) {
+  const rows = document.querySelectorAll('.friend-row');
+  if (rows.length > 1) btn.parentElement.remove();
+}
+
+async function submitFriends() {
+  const btn = event.target;
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+  try {
+    const rows = document.querySelectorAll('.friend-row');
+    const friends = [];
+    rows.forEach(row => {
+      const name = row.querySelector('.friend-name').value.trim();
+      const email = row.querySelector('.friend-email').value.trim();
+      if (name) friends.push({ name, email });
+    });
+
+    if (friends.length === 0) {
+      showError('step1-error', 'Please add at least one friend.');
+      return;
+    }
+
+    const res = await fetch('/onboarding/friends', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ friends })
+    });
+    const data = await res.json();
+    if (!res.ok) { showError('step1-error', data.error || 'Failed to save friends.'); return; }
+
+    savedFriends = data.saved;
+    goToStep(2);
+  } catch (err) {
+    showError('step1-error', 'Something went wrong: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Next: Your Schedule';
+  }
+}
+
+// ── Step 2: Owner Schedule ────────────────────────────────────
+async function submitOwnerSchedule() {
+  const btn = event.target;
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+  try {
+    const slots = getGridSlots('owner-grid');
+    const res = await fetch('/onboarding/schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slots })
+    });
+    if (res.redirected || !res.ok) {
+      showError('step2-error', 'Session expired — please refresh and log in again.');
+      return;
+    }
+    if (savedFriends.length === 0) {
+      showError('step2-error', 'No friends found — please go back to step 1 and add friends.');
+      return;
+    }
+    buildFriendTabs();
+    goToStep(3);
+  } catch (err) {
+    showError('step2-error', 'Something went wrong: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Next: Friends' Schedules";
+  }
+}
+
+// ── Step 3: Friends' Schedules ────────────────────────────────
+function buildFriendTabs() {
+  const tabsEl = document.getElementById('friend-tabs');
+  tabsEl.innerHTML = '';
+  savedFriends.forEach((f, i) => {
+    const tab = document.createElement('button');
+    tab.className = 'friend-tab' + (i === 0 ? ' active' : '');
+    tab.textContent = f.name;
+    tab.onclick = () => switchFriendTab(i);
+    tabsEl.appendChild(tab);
+  });
+  if (savedFriends.length > 0) renderFriendSchedule(0);
+}
+
+function switchFriendTab(idx) {
+  currentFriendTabIndex = idx;
+  document.querySelectorAll('.friend-tab').forEach((t, i) => {
+    t.classList.toggle('active', i === idx);
+  });
+  renderFriendSchedule(idx);
+}
+
+function renderFriendSchedule(idx) {
+  const friend = savedFriends[idx];
+  const content = document.getElementById('friend-schedule-content');
+  content.innerHTML = `
+    <h2>When is <strong>${friend.name}</strong> usually busy?</h2>
+    <p class="step-sub">Click time blocks they're <strong>busy</strong>. Red = busy.</p>
+    <div class="schedule-grid-wrap">
+      <div class="schedule-grid" id="friend-grid-${idx}" data-person="friend-${idx}"></div>
+    </div>
+  `;
+  buildGrid(`friend-grid-${idx}`);
+}
+
+async function saveFriendScheduleIfNeeded(idx) {
+  const gridEl = document.getElementById(`friend-grid-${idx}`);
+  if (!gridEl) return;
+  const slots = getGridSlots(`friend-grid-${idx}`);
+  const friend = savedFriends[idx];
+  await fetch(`/onboarding/friend-schedule`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ friend_id: friend.id, slots })
+  });
+}
+
+async function finishOnboarding() {
+  // Save current friend's schedule
+  await saveFriendScheduleIfNeeded(currentFriendTabIndex);
+
+  const res = await fetch('/onboarding/complete', { method: 'POST' });
+  const data = await res.json();
+  if (data.redirect) window.location.href = data.redirect;
+}
+
+// ── Helpers ───────────────────────────────────────────────────
+function goToStep(n) {
+  document.querySelectorAll('.step').forEach((s, i) => {
+    s.classList.toggle('hidden', i + 1 !== n);
+  });
+  document.querySelectorAll('.progress-step').forEach((d, i) => {
+    d.classList.toggle('active', i + 1 <= n);
+  });
+  if (n === 2) buildGrid('owner-grid');
+}
+
+function showError(id, msg) {
+  const el = document.getElementById(id);
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  setTimeout(() => el.classList.add('hidden'), 4000);
+}
+
+// ── Schedule Grid ─────────────────────────────────────────────
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const HOURS = Array.from({ length: 18 }, (_, i) => i + 6); // 6am to 11pm
+
+function buildGrid(gridId) {
+  const grid = document.getElementById(gridId);
+  if (!grid || grid.children.length > 0) return;
+
+  // Header row
+  const header = document.createElement('div');
+  header.className = 'grid-header';
+  header.innerHTML = '<div class="grid-time-label"></div>' +
+    DAYS.map(d => `<div class="grid-day-label">${d}</div>`).join('');
+  grid.appendChild(header);
+
+  // Time rows
+  HOURS.forEach(hour => {
+    const row = document.createElement('div');
+    row.className = 'grid-row';
+    const timeEl = document.createElement('div');
+    timeEl.className = 'grid-time-label';
+    timeEl.textContent = hour < 12 ? `${hour}am` : hour === 12 ? '12pm' : `${hour - 12}pm`;
+    row.appendChild(timeEl);
+
+    DAYS.forEach((_, dayIdx) => {
+      const cell = document.createElement('div');
+      cell.className = 'grid-cell';
+      cell.dataset.day = dayIdx;
+      cell.dataset.hour = hour;
+      cell.addEventListener('mousedown', startDrag);
+      cell.addEventListener('mouseenter', continueDrag);
+      row.appendChild(cell);
+    });
+    grid.appendChild(row);
+  });
+
+  // Mouseup on document to end drag
+  document.addEventListener('mouseup', endDrag);
+}
+
+let isDragging = false;
+let dragMode = null; // 'add' or 'remove'
+
+function startDrag(e) {
+  e.preventDefault();
+  isDragging = true;
+  const cell = e.target;
+  dragMode = cell.classList.contains('busy') ? 'remove' : 'add';
+  toggleCell(cell);
+}
+
+function continueDrag(e) {
+  if (isDragging) toggleCell(e.target);
+}
+
+function endDrag() {
+  isDragging = false;
+  dragMode = null;
+}
+
+function toggleCell(cell) {
+  if (!cell.classList.contains('grid-cell')) return;
+  if (dragMode === 'add') cell.classList.add('busy');
+  else if (dragMode === 'remove') cell.classList.remove('busy');
+}
+
+function getGridSlots(gridId) {
+  const grid = document.getElementById(gridId);
+  if (!grid) return [];
+  const slots = [];
+  const busyCells = grid.querySelectorAll('.grid-cell.busy');
+
+  // Group consecutive hours per day
+  const byDay = {};
+  busyCells.forEach(cell => {
+    const day = parseInt(cell.dataset.day);
+    const hour = parseInt(cell.dataset.hour);
+    if (!byDay[day]) byDay[day] = [];
+    byDay[day].push(hour);
+  });
+
+  Object.entries(byDay).forEach(([day, hours]) => {
+    hours.sort((a, b) => a - b);
+    let start = hours[0];
+    let prev = hours[0];
+    for (let i = 1; i <= hours.length; i++) {
+      if (i === hours.length || hours[i] !== prev + 1) {
+        slots.push({
+          day_of_week: parseInt(day),
+          start_time: `${String(start).padStart(2, '0')}:00`,
+          end_time: `${String(prev + 1).padStart(2, '0')}:00`,
+        });
+        if (i < hours.length) {
+          start = hours[i];
+          prev = hours[i];
+        }
+      } else {
+        prev = hours[i];
+      }
+    }
+  });
+
+  return slots;
+}
+
+// Build owner grid on load if needed
+document.addEventListener('DOMContentLoaded', () => {
+  // Grids are built lazily when step is shown
+});
+</script>
+{% endblock %}

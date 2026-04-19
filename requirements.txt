@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart
+httpx
+supabase
+anthropic
+python-dotenv
+itsdangerous

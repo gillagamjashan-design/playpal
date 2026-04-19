@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+{% block title %}PlayPal — Dashboard{% endblock %}
+
+{% block body %}
+<div class="dashboard-layout">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-top">
+      <div class="sidebar-logo">PlayPal</div>
+      <div class="sidebar-user">
+        {% if avatar_url %}
+          <img src="{{ avatar_url }}" alt="avatar" class="user-avatar" />
+        {% else %}
+          <div class="user-avatar-placeholder">{{ display_name[0].upper() }}</div>
+        {% endif %}
+        <span class="user-name">{{ display_name }}</span>
+      </div>
+    </div>
+
+    <div class="sidebar-section-label">Friends</div>
+    <ul class="friends-list" id="friends-list">
+      {% for friend in friends %}
+      <li class="friend-item" data-id="{{ friend.id }}">
+        <div class="friend-avatar">{{ friend.name[0].upper() }}</div>
+        <span class="friend-name">{{ friend.name }}</span>
+        <button class="btn-remove-friend-dash" onclick="removeFriend('{{ friend.id }}')" title="Remove">&#x2715;</button>
+      </li>
+      {% else %}
+      <li class="friend-empty" id="no-friends-msg">No friends yet — add one below!</li>
+      {% endfor %}
+    </ul>
+
+    <div class="sidebar-bottom">
+      <button class="btn-add-friend-fab" onclick="openAddFriendModal()" title="Add Friend">
+        <span>+</span>
+      </button>
+    </div>
+
+    <div class="sidebar-logout">
+      <a href="/logout" class="btn-logout">Sign out</a>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="main-content">
+    <div class="main-inner">
+
+      {% if latest_hangout %}
+      <!-- Hangout Result Card -->
+      <div class="hangout-card" id="hangout-card">
+        <div class="hangout-card-header">
+          <span class="hangout-emoji">🎉</span>
+          <div>
+            <div class="hangout-date">
+              {{ latest_hangout.proposed_date }} &nbsp;·&nbsp;
+              {{ latest_hangout.start_time[:5] }} – {{ latest_hangout.end_time[:5] }}
+            </div>
+            {% if latest_hangout.suggested_activity %}
+            <div class="hangout-activity">{{ latest_hangout.suggested_activity }}</div>
+            {% endif %}
+          </div>
+        </div>
+        <div class="hangout-message-label">Message to send your friends:</div>
+        <div class="hangout-message-box" id="hangout-message">{{ latest_hangout.ai_message }}</div>
+        <button class="btn-copy" onclick="copyMessage()">Copy message</button>
+        <button class="btn-regenerate" onclick="generateHangout()">Find another time</button>
+      </div>
+      {% else %}
+      <!-- Empty State -->
+      <div class="empty-state" id="empty-state">
+        <div class="empty-emoji">📅</div>
+        <h2>Ready to plan your next hangout?</h2>
+        <p>PlayPal will look at everyone's schedules and find the perfect time.</p>
+        <button class="btn-primary btn-big" onclick="generateHangout()">Find a time!</button>
+      </div>
+      {% endif %}
+
+      <!-- Loading State (hidden by default) -->
+      <div class="loading-state hidden" id="loading-state">
+        <div class="spinner"></div>
+        <p>AI is checking everyone's schedules...</p>
+        <p style="font-size:13px;margin-top:8px;color:var(--text-muted)">This usually takes 30–60 seconds.</p>
+      </div>
+
+      <!-- Past Hangouts -->
+      {% if past_hangouts %}
+      <details class="past-hangouts">
+        <summary>Past hangouts ({{ past_hangouts | length }})</summary>
+        {% for h in past_hangouts %}
+        <div class="past-hangout-item">
+          <span class="past-date">{{ h.proposed_date }}</span>
+          <span class="past-activity">{{ h.suggested_activity or 'Hangout' }}</span>
+        </div>
+        {% endfor %}
+      </details>
+      {% endif %}
+
+    </div>
+  </main>
+</div>
+
+<!-- Add Friend Modal -->
+<div class="modal-overlay hidden" id="modal-overlay" onclick="closeAddFriendModal()"></div>
+<div class="modal hidden" id="add-friend-modal">
+  <div class="modal-header">
+    <h3>Add a Friend</h3>
+    <button class="modal-close" onclick="closeAddFriendModal()">&#x2715;</button>
+  </div>
+  <div class="modal-body">
+    <input type="text" id="new-friend-name" placeholder="Name" class="input" />
+    <input type="email" id="new-friend-email" placeholder="Email" class="input" style="margin-top:10px;" />
+
+    <p class="step-sub" style="margin-top:20px;">When are they usually <strong>busy</strong>? (optional)</p>
+    <div class="schedule-grid-wrap">
+      <div class="schedule-grid" id="modal-friend-grid"></div>
+    </div>
+
+    <div id="modal-error" class="alert alert-error hidden"></div>
+    <button class="btn-primary" style="margin-top:16px;width:100%;" onclick="submitAddFriend()">Add Friend</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ── Hangout Generation ─────────────────────────────────────────
+async function generateHangout() {
+  const emptyState = document.getElementById('empty-state');
+  const hangoutCard = document.getElementById('hangout-card');
+  const loadingState = document.getElementById('loading-state');
+
+  if (emptyState) emptyState.classList.add('hidden');
+  if (hangoutCard) hangoutCard.classList.add('hidden');
+  loadingState.classList.remove('hidden');
+
+  try {
+    const res = await fetch('/hangouts/generate', { method: 'POST' });
+    const data = await res.json();
+
+    loadingState.classList.add('hidden');
+
+    if (data.error && !data.message) {
+      alert('Error: ' + data.error);
+      if (emptyState) emptyState.classList.remove('hidden');
+      return;
+    }
+
+    // Reload to show new hangout
+    window.location.reload();
+  } catch (e) {
+    loadingState.classList.add('hidden');
+    alert('Something went wrong. Please try again.');
+    if (emptyState) emptyState.classList.remove('hidden');
+  }
+}
+
+// ── Copy Message ───────────────────────────────────────────────
+function copyMessage() {
+  const msg = document.getElementById('hangout-message');
+  if (!msg) return;
+  navigator.clipboard.writeText(msg.textContent.trim()).then(() => {
+    const btn = document.querySelector('.btn-copy');
+    btn.textContent = 'Copied!';
+    btn.classList.add('copied');
+    setTimeout(() => {
+      btn.textContent = 'Copy message';
+      btn.classList.remove('copied');
+    }, 2000);
+  });
+}
+
+// ── Remove Friend ──────────────────────────────────────────────
+async function removeFriend(id) {
+  if (!confirm('Remove this friend?')) return;
+  const res = await fetch(`/friends/${id}`, { method: 'DELETE' });
+  if (res.ok) {
+    const item = document.querySelector(`.friend-item[data-id="${id}"]`);
+    if (item) item.remove();
+    const list = document.querySelectorAll('.friend-item');
+    if (list.length === 0) {
+      document.getElementById('friends-list').innerHTML =
+        '<li class="friend-empty" id="no-friends-msg">No friends yet — add one below!</li>';
+    }
+  }
+}
+
+// ── Add Friend Modal ──────────────────────────────────────────
+function openAddFriendModal() {
+  document.getElementById('modal-overlay').classList.remove('hidden');
+  document.getElementById('add-friend-modal').classList.remove('hidden');
+  buildGrid('modal-friend-grid');
+}
+
+function closeAddFriendModal() {
+  document.getElementById('modal-overlay').classList.add('hidden');
+  document.getElementById('add-friend-modal').classList.add('hidden');
+}
+
+async function submitAddFriend() {
+  const name = document.getElementById('new-friend-name').value.trim();
+  const email = document.getElementById('new-friend-email').value.trim();
+  const slots = getGridSlots('modal-friend-grid');
+
+  if (!name || !email) {
+    showModalError('Name and email are required.');
+    return;
+  }
+
+  const res = await fetch('/friends', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, email, slots })
+  });
+  const data = await res.json();
+
+  if (!res.ok) {
+    showModalError(data.error || 'Could not add friend.');
+    return;
+  }
+
+  // Add to sidebar
+  const noMsg = document.getElementById('no-friends-msg');
+  if (noMsg) noMsg.remove();
+  const list = document.getElementById('friends-list');
+  const li = document.createElement('li');
+  li.className = 'friend-item';
+  li.dataset.id = data.id;
+  li.innerHTML = `
+    <div class="friend-avatar">${name[0].toUpperCase()}</div>
+    <span class="friend-name">${name}</span>
+    <button class="btn-remove-friend-dash" onclick="removeFriend('${data.id}')" title="Remove">&#x2715;</button>
+  `;
+  list.appendChild(li);
+  closeAddFriendModal();
+}
+
+function showModalError(msg) {
+  const el = document.getElementById('modal-error');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  setTimeout(() => el.classList.add('hidden'), 4000);
+}
+
+// ── Schedule Grid (shared with onboarding) ─────────────────────
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const HOURS = Array.from({ length: 18 }, (_, i) => i + 6);
+
+function buildGrid(gridId) {
+  const grid = document.getElementById(gridId);
+  if (!grid || grid.children.length > 0) return;
+
+  const header = document.createElement('div');
+  header.className = 'grid-header';
+  header.innerHTML = '<div class="grid-time-label"></div>' +
+    DAYS.map(d => `<div class="grid-day-label">${d}</div>`).join('');
+  grid.appendChild(header);
+
+  HOURS.forEach(hour => {
+    const row = document.createElement('div');
+    row.className = 'grid-row';
+    const timeEl = document.createElement('div');
+    timeEl.className = 'grid-time-label';
+    timeEl.textContent = hour < 12 ? `${hour}am` : hour === 12 ? '12pm' : `${hour - 12}pm`;
+    row.appendChild(timeEl);
+    DAYS.forEach((_, dayIdx) => {
+      const cell = document.createElement('div');
+      cell.className = 'grid-cell';
+      cell.dataset.day = dayIdx;
+      cell.dataset.hour = hour;
+      cell.addEventListener('mousedown', startDrag);
+      cell.addEventListener('mouseenter', continueDrag);
+      row.appendChild(cell);
+    });
+    grid.appendChild(row);
+  });
+
+  document.addEventListener('mouseup', endDrag);
+}
+
+let isDragging = false;
+let dragMode = null;
+
+function startDrag(e) {
+  e.preventDefault();
+  isDragging = true;
+  dragMode = e.target.classList.contains('busy') ? 'remove' : 'add';
+  toggleCell(e.target);
+}
+function continueDrag(e) { if (isDragging) toggleCell(e.target); }
+function endDrag() { isDragging = false; dragMode = null; }
+function toggleCell(cell) {
+  if (!cell.classList.contains('grid-cell')) return;
+  if (dragMode === 'add') cell.classList.add('busy');
+  else cell.classList.remove('busy');
+}
+
+function getGridSlots(gridId) {
+  const grid = document.getElementById(gridId);
+  if (!grid) return [];
+  const slots = [];
+  const byDay = {};
+  grid.querySelectorAll('.grid-cell.busy').forEach(cell => {
+    const day = parseInt(cell.dataset.day);
+    const hour = parseInt(cell.dataset.hour);
+    if (!byDay[day]) byDay[day] = [];
+    byDay[day].push(hour);
+  });
+  Object.entries(byDay).forEach(([day, hours]) => {
+    hours.sort((a, b) => a - b);
+    let start = hours[0], prev = hours[0];
+    for (let i = 1; i <= hours.length; i++) {
+      if (i === hours.length || hours[i] !== prev + 1) {
+        slots.push({
+          day_of_week: parseInt(day),
+          start_time: `${String(start).padStart(2, '0')}:00`,
+          end_time: `${String(prev + 1).padStart(2, '0')}:00`,
+        });
+        if (i < hours.length) { start = hours[i]; prev = hours[i]; }
+      } else { prev = hours[i]; }
+    }
+  });
+  return slots;
+}
+</script>
+{% endblock %}

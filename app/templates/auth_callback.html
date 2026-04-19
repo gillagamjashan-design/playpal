@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Signing in…</title>
+  <style>
+    body { font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #f9fafb; }
+    p { color: #555; font-size: 1.1rem; }
+  </style>
+</head>
+<body>
+  <p>Signing you in…</p>
+  <script>
+    (function () {
+      // Supabase implicit flow puts tokens in the URL hash
+      const hash = window.location.hash.substring(1);
+      const params = new URLSearchParams(hash);
+      const access_token = params.get('access_token');
+      const refresh_token = params.get('refresh_token');
+      const error = params.get('error');
+
+      if (error || !access_token) {
+        window.location.href = '/login?error=' + (error || 'no_token');
+        return;
+      }
+
+      fetch('/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ access_token, refresh_token })
+      })
+        .then(r => r.json())
+        .then(data => { window.location.href = data.redirect || '/dashboard'; })
+        .catch(() => { window.location.href = '/login?error=session_failed'; });
+    })();
+  </script>
+</body>
+</html>
